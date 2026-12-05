@@ -29,6 +29,7 @@ export function createSyncflixServer(config: ServerConfig): SyncflixServerHandle
   const roomManager = new RoomManager(db);
 
   const app = express();
+  app.set('trust proxy', 1);
   app.use(cors());
   app.use(express.json({ limit: '2mb' }));
 
@@ -60,9 +61,84 @@ export function createSyncflixServer(config: ServerConfig): SyncflixServerHandle
   }
 
   function getBaseUrl(req: Request): string {
-    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'http';
+    const rawProto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'http';
+    const proto = rawProto.split(',')[0].trim();
     const host = req.headers.host || `localhost:${config.port}`;
     return `${proto}://${host}`;
+  }
+
+  function pipeUpstream(
+    upstream: globalThis.Response,
+    res: Response,
+    ac: AbortController
+  ): void {
+    res.status(upstream.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const val = upstream.headers.get(h);
+      if (val) res.setHeader(h, val);
+    }
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
+    if (!upstream.body) {
+      res.end();
+      return;
+    }
+    const nodeStream = Readable.fromWeb(
+      upstream.body as unknown as import('node:stream/web').ReadableStream
+    );
+    const cleanup = () => {
+      if (!res.writableEnded) ac.abort();
+      nodeStream.destroy();
+    };
+    res.on('close', cleanup);
+    nodeStream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(502).end();
+      } else {
+        res.end();
+      }
+    });
+    nodeStream.pipe(res);
+  }
+
+  async function fetchGoogleDriveStream(
+    fileId: string,
+    rangeHeader: string | undefined,
+    signal: AbortSignal
+  ): Promise<globalThis.Response> {
+    const baseHeaders: Record<string, string> = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+    };
+    if (rangeHeader) baseHeaders.Range = rangeHeader;
+
+    const firstUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
+    let upstream = await fetch(firstUrl, { headers: baseHeaders, redirect: 'follow', signal });
+    const ct = upstream.headers.get('content-type') || '';
+
+    if (upstream.ok && ct.includes('text/html')) {
+      const html = await upstream.text();
+      const actionMatch = html.match(/action="([^"]+)"/i);
+      const confirmMatch = html.match(/name="confirm"\s+value="([^"]+)"/i);
+      const uuidMatch = html.match(/name="uuid"\s+value="([^"]+)"/i);
+      if (actionMatch?.[1] && uuidMatch?.[1]) {
+        const confirmUrl = new URL(actionMatch[1].replace(/&amp;/g, '&'));
+        confirmUrl.searchParams.set('id', fileId);
+        confirmUrl.searchParams.set('export', 'download');
+        confirmUrl.searchParams.set('confirm', confirmMatch?.[1] || 't');
+        confirmUrl.searchParams.set('uuid', uuidMatch[1]);
+        upstream = await fetch(confirmUrl.toString(), {
+          headers: baseHeaders,
+          redirect: 'follow',
+          signal,
+        });
+      } else {
+        return new globalThis.Response(html, {
+          status: 403,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+    }
+    return upstream;
   }
 
   app.get('/health', (_req: Request, res: Response) => {
@@ -295,13 +371,15 @@ export function createSyncflixServer(config: ServerConfig): SyncflixServerHandle
 
   app.get('/api/sources/gdrive/stream/:fileId', async (req: Request, res: Response) => {
     const fileId = String(req.params.fileId);
-    const targetUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
+    const ac = new AbortController();
+    req.on('aborted', () => ac.abort());
+
     try {
-      const headers: Record<string, string> = {};
-      if (req.headers.range) {
-        headers.Range = String(req.headers.range);
-      }
-      const upstream = await fetch(targetUrl, { headers, redirect: 'follow' });
+      const upstream = await fetchGoogleDriveStream(
+        fileId,
+        req.headers.range ? String(req.headers.range) : undefined,
+        ac.signal
+      );
       const contentType = upstream.headers.get('content-type') || 'video/mp4';
       if (!upstream.ok || contentType.includes('text/html')) {
         res.status(403).json({
@@ -310,18 +388,9 @@ export function createSyncflixServer(config: ServerConfig): SyncflixServerHandle
         });
         return;
       }
-      res.status(upstream.status);
-      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
-        const val = upstream.headers.get(h);
-        if (val) res.setHeader(h, val);
-      }
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      if (upstream.body) {
-        Readable.fromWeb(upstream.body as unknown as import('node:stream/web').ReadableStream).pipe(res);
-      } else {
-        res.end();
-      }
+      pipeUpstream(upstream, res, ac);
     } catch (err) {
+      if (ac.signal.aborted) return;
       res.status(502).json({ error: `Google Drive proxy failed: ${(err as Error).message}` });
     }
   });

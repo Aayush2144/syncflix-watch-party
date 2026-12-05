@@ -1,5 +1,5 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Hls from 'hls.js';
 import {
   BeatEnvelope,
@@ -7,6 +7,7 @@ import {
   MediaLoadPayload,
   MediaSourceAdapter,
 } from '@syncflix/shared';
+import { getApiBaseUrl } from '../config';
 import { theme } from '../theme';
 
 declare global {
@@ -114,6 +115,7 @@ export const SyncPlayer = React.forwardRef<SyncPlayerHandle, SyncPlayerProps>(
     const adapterRef = useRef<MediaSourceAdapter | null>(null);
     const suppressRemoteEchoUntil = useRef<number>(0);
     const [playerError, setPlayerError] = useState<string | null>(null);
+    const [autoplayMuted, setAutoplayMuted] = useState(false);
 
     const markRemoteApply = () => {
       suppressRemoteEchoUntil.current = Date.now() + 550;
@@ -124,6 +126,8 @@ export const SyncPlayer = React.forwardRef<SyncPlayerHandle, SyncPlayerProps>(
     const resolvedSrc =
       media?.type === 'local' && media.localMode === 'match'
         ? localMatchUri || ''
+        : media?.type === 'gdrive' && media.mediaId
+        ? `${getApiBaseUrl()}/api/sources/gdrive/stream/${encodeURIComponent(media.mediaId)}`
         : media?.mediaUrl || '';
 
     useImperativeHandle(ref, () => ({
@@ -316,7 +320,10 @@ export const SyncPlayer = React.forwardRef<SyncPlayerHandle, SyncPlayerProps>(
         videoEl.src = resolvedSrc;
       }
 
-      const handleLoadedMetadata = () => onReady?.(videoEl.duration || 0);
+      const handleLoadedMetadata = () => {
+        setPlayerError(null);
+        onReady?.(videoEl.duration || 0);
+      };
       const handleTimeUpdate = () => onTimeUpdate?.(videoEl.currentTime || 0, videoEl.duration || 0);
       const handlePlay = () => {
         if (!isSuppressed()) onUserPlay?.(videoEl.currentTime || 0);
@@ -328,7 +335,16 @@ export const SyncPlayer = React.forwardRef<SyncPlayerHandle, SyncPlayerProps>(
         if (!isSuppressed()) onUserSeek?.(videoEl.currentTime || 0);
       };
       const handleError = () => {
-        const msg = 'Unable to load video stream. Check URL/permissions or try another source.';
+        const code = videoEl.error?.code;
+        const reason =
+          code === 2
+            ? 'Network error fetching stream.'
+            : code === 3
+            ? 'Media decode failed (codec unsupported by browser).'
+            : code === 4
+            ? 'Stream unreachable or Google Drive sharing is restricted.'
+            : 'Unable to load video stream.';
+        const msg = `${reason} Check URL/permissions or tap Retry.`;
         setPlayerError(msg);
         onError?.(msg);
       };
@@ -351,7 +367,13 @@ export const SyncPlayer = React.forwardRef<SyncPlayerHandle, SyncPlayerProps>(
         getCurrentTime: () => videoEl.currentTime || 0,
         getDuration: () => (Number.isFinite(videoEl.duration) ? videoEl.duration : 0),
         play: () => {
-          void videoEl.play().catch(() => {});
+          void videoEl.play().catch((err: unknown) => {
+            if ((err as { name?: string })?.name === 'NotAllowedError') {
+              videoEl.muted = true;
+              setAutoplayMuted(true);
+              void videoEl.play().catch(() => {});
+            }
+          });
         },
         pause: () => videoEl.pause(),
         pauseToSeek: (t: number) => {
@@ -373,6 +395,8 @@ export const SyncPlayer = React.forwardRef<SyncPlayerHandle, SyncPlayerProps>(
             hlsRef.current.destroy();
             hlsRef.current = null;
           }
+          videoEl.removeAttribute('src');
+          videoEl.load();
         },
       };
       adapterRef.current = adapter;
@@ -492,7 +516,8 @@ export const SyncPlayer = React.forwardRef<SyncPlayerHandle, SyncPlayerProps>(
             ref={videoRef}
             controls={canControl}
             playsInline
-            crossOrigin={resolvedSrc.startsWith('blob:') ? undefined : 'anonymous'}
+            preload="metadata"
+            crossOrigin={musicSyncEnabled && !resolvedSrc.startsWith('blob:') ? 'anonymous' : undefined}
             style={{
               width: '100%',
               height: '100%',
@@ -502,9 +527,34 @@ export const SyncPlayer = React.forwardRef<SyncPlayerHandle, SyncPlayerProps>(
           />
         )}
 
+        {autoplayMuted && (
+          <Pressable
+            onPress={() => {
+              if (videoRef.current) {
+                videoRef.current.muted = false;
+              }
+              setAutoplayMuted(false);
+            }}
+            style={styles.unmutePill}
+          >
+            <Text style={styles.unmuteText}>Muted for autoplay • Tap to unmute</Text>
+          </Pressable>
+        )}
+
         {playerError && (
           <View style={styles.errorBanner}>
             <Text style={styles.errorText}>{playerError}</Text>
+            {videoRef.current && (
+              <Pressable
+                onPress={() => {
+                  setPlayerError(null);
+                  videoRef.current?.load();
+                }}
+                style={styles.retryBtn}
+              >
+                <Text style={styles.retryBtnText}>Retry</Text>
+              </Pressable>
+            )}
           </View>
         )}
       </View>
@@ -554,11 +604,41 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(206, 17, 38, 0.92)',
     padding: 10,
     borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
   },
   errorText: {
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '600',
+    flex: 1,
     textAlign: 'center',
+  },
+  retryBtn: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  retryBtnText: {
+    color: '#0B0B0F',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  unmutePill: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    backgroundColor: 'rgba(206, 17, 38, 0.92)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  unmuteText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
   },
 });

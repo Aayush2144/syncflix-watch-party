@@ -15,6 +15,7 @@ const TypedWebView = WebView as unknown as React.ComponentType<{
   onMessage?: (event: WebViewMessageEvent) => void;
 }>;
 import { BeatEnvelope, MediaLoadPayload } from '@syncflix/shared';
+import { getApiBaseUrl } from '../config';
 import { theme } from '../theme';
 
 export interface SyncPlayerHandle {
@@ -64,6 +65,8 @@ export const SyncPlayer = React.forwardRef<SyncPlayerHandle, SyncPlayerProps>(
     const resolvedSrc =
       media?.type === 'local' && media.localMode === 'match'
         ? localMatchUri || ''
+        : media?.type === 'gdrive' && media.mediaId
+        ? `${getApiBaseUrl()}/api/sources/gdrive/stream/${encodeURIComponent(media.mediaId)}`
         : media?.mediaUrl || '';
 
     const nativeVideoSrc = media && media.type !== 'youtube' ? resolvedSrc : '';
