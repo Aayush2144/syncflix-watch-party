@@ -46,6 +46,7 @@ export class SyncflixDb {
         displayName TEXT NOT NULL,
         username TEXT NOT NULL,
         email TEXT NOT NULL DEFAULT '',
+        passwordHash TEXT,
         avatarUrl TEXT,
         isPremium INTEGER NOT NULL DEFAULT 0,
         notificationsEnabled INTEGER NOT NULL DEFAULT 1,
@@ -121,6 +122,18 @@ export class SyncflixDb {
         createdAt INTEGER NOT NULL
       );
     `);
+
+    // Migrate existing databases created before passwordHash column existed
+    const cols = this.db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'passwordHash')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN passwordHash TEXT;');
+    }
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_registered_email
+        ON users(LOWER(email)) WHERE email <> '' AND provider = 'local';
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_registered_username
+        ON users(LOWER(username)) WHERE provider = 'local';
+    `);
   }
 
   upsertUser(user: UserProfile, provider = 'guest'): UserProfile {
@@ -174,6 +187,85 @@ export class SyncflixDb {
       avatarUrl: row.avatarUrl ? String(row.avatarUrl) : null,
       isPremium: Boolean(row.isPremium),
       notificationsEnabled: Boolean(row.notificationsEnabled),
+      provider: row.provider === 'local' ? 'local' : 'guest',
+    };
+  }
+
+  isRegisteredAccountConflict(email: string, username: string, excludeUserId?: string): 'email' | 'username' | null {
+    const emailRow = this.db
+      .prepare(
+        `SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND provider = 'local' AND (? IS NULL OR id <> ?)`
+      )
+      .get(email, excludeUserId ?? null, excludeUserId ?? null) as { id?: string } | undefined;
+    if (emailRow?.id) return 'email';
+
+    const userRow = this.db
+      .prepare(
+        `SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND provider = 'local' AND (? IS NULL OR id <> ?)`
+      )
+      .get(username, excludeUserId ?? null, excludeUserId ?? null) as { id?: string } | undefined;
+    if (userRow?.id) return 'username';
+
+    return null;
+  }
+
+  registerUserAccount(params: {
+    id: string;
+    displayName: string;
+    username: string;
+    email: string;
+    passwordHash: string;
+  }): UserProfile {
+    const existing = this.getUserById(params.id);
+    if (existing && existing.provider !== 'local') {
+      this.db
+        .prepare(
+          `UPDATE users
+           SET displayName = ?, username = ?, email = ?, passwordHash = ?, provider = 'local'
+           WHERE id = ?`
+        )
+        .run(params.displayName, params.username, params.email, params.passwordHash, params.id);
+      return this.getUserById(params.id)!;
+    }
+
+    this.db
+      .prepare(
+        `INSERT INTO users (id, displayName, username, email, passwordHash, avatarUrl, isPremium, notificationsEnabled, provider, createdAt)
+         VALUES (?, ?, ?, ?, ?, NULL, 0, 1, 'local', ?)`
+      )
+      .run(
+        params.id,
+        params.displayName,
+        params.username,
+        params.email,
+        params.passwordHash,
+        Date.now()
+      );
+    return this.getUserById(params.id)!;
+  }
+
+  getUserAuthByIdentifier(identifier: string): { user: UserProfile; passwordHash: string } | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM users
+         WHERE provider = 'local' AND passwordHash IS NOT NULL
+           AND (LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?))
+         LIMIT 1`
+      )
+      .get(identifier, identifier) as Record<string, unknown> | undefined;
+    if (!row || !row.passwordHash) return null;
+    return {
+      user: {
+        id: String(row.id),
+        displayName: String(row.displayName),
+        username: String(row.username),
+        email: String(row.email ?? ''),
+        avatarUrl: row.avatarUrl ? String(row.avatarUrl) : null,
+        isPremium: Boolean(row.isPremium),
+        notificationsEnabled: Boolean(row.notificationsEnabled),
+        provider: 'local',
+      },
+      passwordHash: String(row.passwordHash),
     };
   }
 

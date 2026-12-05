@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { MediaSourceType, SOURCE_TILES, SourceTileSpec } from '@syncflix/shared';
+import { AuthModal } from '../../src/components/AuthModal';
 import { CreateJoinRoomModal } from '../../src/components/CreateJoinRoomModal';
 import { useAppStore } from '../../src/store/useAppStore';
 import { theme } from '../../src/theme';
@@ -40,6 +41,7 @@ export default function HomeScreen() {
   const [modalMode, setModalMode] = useState<'create' | 'join'>('create');
   const [selectedSource, setSelectedSource] = useState<MediaSourceType>('local');
   const [comingSoonName, setComingSoonName] = useState<string | null>(null);
+  const [authModalVisible, setAuthModalVisible] = useState(false);
 
   const handleTilePress = (tile: SourceTileSpec) => {
     if (!tile.supported || !tile.sourceType) {
@@ -67,16 +69,27 @@ export default function HomeScreen() {
             <Text style={styles.userName}>{(user?.displayName || 'AYUSH KUMAR').toUpperCase()}</Text>
             <Text style={styles.subHeadline}>Ready for watch party?</Text>
           </View>
-          <Pressable
-            onPress={() => {
-              setModalMode('join');
-              setModalVisible(true);
-            }}
-            style={styles.joinCodeBtn}
-          >
-            <Ionicons name="keypad-outline" size={16} color="#FFF" />
-            <Text style={styles.joinCodeBtnText}>Join Code</Text>
-          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {user?.provider !== 'local' && (
+              <Pressable
+                onPress={() => setAuthModalVisible(true)}
+                style={styles.signInBtn}
+              >
+                <Ionicons name="person-add-outline" size={15} color="#FFF" />
+                <Text style={styles.joinCodeBtnText}>Account</Text>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={() => {
+                setModalMode('join');
+                setModalVisible(true);
+              }}
+              style={styles.joinCodeBtn}
+            >
+              <Ionicons name="keypad-outline" size={16} color="#FFF" />
+              <Text style={styles.joinCodeBtnText}>Join Code</Text>
+            </Pressable>
+          </View>
         </View>
 
         {authError && (
@@ -178,6 +191,12 @@ export default function HomeScreen() {
         onClose={() => setModalVisible(false)}
         onEnterRoom={handleEnterRoom}
       />
+
+      <AuthModal
+        visible={authModalVisible}
+        initialTab="register"
+        onClose={() => setAuthModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -225,6 +244,17 @@ const styles = StyleSheet.create({
     gap: 6,
     backgroundColor: theme.colors.accent,
     paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  signInBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#1E1E2A',
+    borderWidth: 1,
+    borderColor: theme.colors.borderStrong,
+    paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 999,
   },

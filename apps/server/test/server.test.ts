@@ -151,3 +151,91 @@ test('two clients join same 6-digit room, sync play/seek, enforce host lock, and
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('user account creation stores hashed password and supports email/username login', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'syncflix-auth-test-'));
+  const srv = createSyncflixServer(
+    loadConfig({
+      port: 0,
+      host: '127.0.0.1',
+      dbPath: path.join(tmpDir, 'auth.db'),
+      uploadDir: path.join(tmpDir, 'uploads'),
+    })
+  );
+
+  await new Promise<void>((resolve) => srv.httpServer.listen(0, '127.0.0.1', () => resolve()));
+  const addr = srv.httpServer.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // 1. Register new account
+    const regResp = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        displayName: 'Ayush Kumar',
+        username: 'ayush_pro',
+        email: 'Ayush@Example.com',
+        password: 'superSecret123',
+      }),
+    });
+    assert.equal(regResp.status, 201);
+    const regData = (await regResp.json()) as {
+      token: string;
+      user: { id: string; username: string; email: string; provider: string; passwordHash?: string };
+    };
+    assert.equal(regData.user.username, 'ayush_pro');
+    assert.equal(regData.user.email, 'ayush@example.com');
+    assert.equal(regData.user.provider, 'local');
+    assert.equal(regData.user.passwordHash, undefined);
+
+    // 2. Stored passwordHash is salted scrypt hash (not plaintext)
+    const authRecord = srv.db.getUserAuthByIdentifier('ayush@example.com');
+    assert.ok(authRecord);
+    assert.ok(authRecord.passwordHash.includes(':'));
+    assert.notEqual(authRecord.passwordHash, 'superSecret123');
+
+    // 3. Duplicate email rejected with 409
+    const dupResp = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        displayName: 'Another User',
+        username: 'other_user',
+        email: 'ayush@example.com',
+        password: 'password123',
+      }),
+    });
+    assert.equal(dupResp.status, 409);
+
+    // 4. Wrong password rejected with 401
+    const badLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'ayush_pro', password: 'wrongPassword' }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    // 5. Login via username works
+    const loginByUser = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'ayush_pro', password: 'superSecret123' }),
+    });
+    assert.equal(loginByUser.status, 200);
+    const loginData = (await loginByUser.json()) as { token: string; user: { id: string } };
+    assert.equal(loginData.user.id, regData.user.id);
+
+    // 6. GET /api/auth/me validates token
+    const meResp = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${loginData.token}` },
+    });
+    assert.equal(meResp.status, 200);
+    const meData = (await meResp.json()) as { user: { username: string } };
+    assert.equal(meData.user.username, 'ayush_pro');
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

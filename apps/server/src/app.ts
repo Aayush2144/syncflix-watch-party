@@ -8,7 +8,7 @@ import express, { Request, Response } from 'express';
 import multer from 'multer';
 import { WebSocketServer, WebSocket } from 'ws';
 import { ClientWsMessage, MediaLoadPayload, RoomPrivacy, UserProfile } from '@syncflix/shared';
-import { signToken, verifyToken } from './auth';
+import { hashPassword, signToken, verifyPassword, verifyToken } from './auth';
 import { ServerConfig } from './config';
 import { SyncflixDb } from './db';
 import { RoomManager } from './rooms';
@@ -183,6 +183,117 @@ export function createSyncflixServer(config: ServerConfig): SyncflixServerHandle
     res.json({ token, user });
   });
 
+  // Create permanent user account with hashed password
+  app.post('/api/auth/register', (req: Request, res: Response) => {
+    const ip = req.ip || 'unknown';
+    if (!checkJoinRateLimit(`auth:${ip}`)) {
+      res.status(429).json({ error: 'Too many authentication attempts. Please wait a minute.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      displayName?: string;
+      username?: string;
+      email?: string;
+      password?: string;
+      guestUserId?: string;
+    };
+
+    const displayName = String(body.displayName ?? '').trim();
+    const username = String(body.username ?? '').trim().toLowerCase();
+    const email = String(body.email ?? '').trim().toLowerCase();
+    const password = String(body.password ?? '');
+
+    if (displayName.length < 2 || displayName.length > 48) {
+      res.status(400).json({ error: 'Display name must be 2 to 48 characters.' });
+      return;
+    }
+    if (!/^[a-z0-9_]{3,24}$/.test(username)) {
+      res.status(400).json({ error: 'Username must be 3–24 characters (letters, numbers, underscores).' });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Enter a valid email address.' });
+      return;
+    }
+    if (password.length < 6) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      return;
+    }
+
+    const caller = getBearerUser(req);
+    const targetId =
+      caller && caller.provider !== 'local'
+        ? caller.id
+        : body.guestUserId && db.getUserById(body.guestUserId)?.provider !== 'local'
+        ? body.guestUserId
+        : crypto.randomUUID();
+
+    const conflict = db.isRegisteredAccountConflict(email, username, targetId);
+    if (conflict === 'email') {
+      res.status(409).json({ error: 'An account with this email already exists.' });
+      return;
+    }
+    if (conflict === 'username') {
+      res.status(409).json({ error: 'That username is already taken.' });
+      return;
+    }
+
+    const passwordHash = hashPassword(password);
+    const user = db.registerUserAccount({
+      id: targetId,
+      displayName,
+      username,
+      email,
+      passwordHash,
+    });
+
+    const token = signToken(
+      { userId: user.id, exp: Date.now() + config.tokenTtlMs },
+      config.tokenSecret
+    );
+    res.status(201).json({ token, user });
+  });
+
+  // Login with email or username + password
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const ip = req.ip || 'unknown';
+    if (!checkJoinRateLimit(`auth:${ip}`)) {
+      res.status(429).json({ error: 'Too many login attempts. Please wait a minute.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as { identifier?: string; password?: string };
+    const identifier = String(body.identifier ?? '').trim().toLowerCase();
+    const password = String(body.password ?? '');
+
+    if (!identifier || !password) {
+      res.status(400).json({ error: 'Email/username and password are required.' });
+      return;
+    }
+
+    const record = db.getUserAuthByIdentifier(identifier);
+    if (!record || !verifyPassword(password, record.passwordHash)) {
+      res.status(401).json({ error: 'Invalid email/username or password.' });
+      return;
+    }
+
+    const token = signToken(
+      { userId: record.user.id, exp: Date.now() + config.tokenTtlMs },
+      config.tokenSecret
+    );
+    res.json({ token, user: record.user });
+  });
+
+  app.get('/api/auth/me', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    res.json({ user });
+  });
+
   // Update profile / settings (§3.4)
   app.patch('/api/users/me', (req: Request, res: Response) => {
     const user = getBearerUser(req);
@@ -191,16 +302,33 @@ export function createSyncflixServer(config: ServerConfig): SyncflixServerHandle
       return;
     }
     const body = (req.body ?? {}) as Partial<UserProfile>;
-    const updated = db.upsertUser({
-      ...user,
-      displayName: body.displayName !== undefined ? String(body.displayName).trim() || user.displayName : user.displayName,
-      username: body.username !== undefined ? String(body.username).trim() || user.username : user.username,
-      email: body.email !== undefined ? String(body.email).trim() : user.email,
-      avatarUrl: body.avatarUrl !== undefined ? body.avatarUrl : user.avatarUrl,
-      notificationsEnabled:
-        body.notificationsEnabled !== undefined ? Boolean(body.notificationsEnabled) : user.notificationsEnabled,
-      isPremium: body.isPremium !== undefined ? Boolean(body.isPremium) : user.isPremium,
-    });
+    const nextUsername =
+      body.username !== undefined ? String(body.username).trim().toLowerCase() || user.username : user.username;
+    const nextEmail =
+      body.email !== undefined ? String(body.email).trim().toLowerCase() : user.email;
+
+    if (user.provider === 'local') {
+      const conflict = db.isRegisteredAccountConflict(nextEmail, nextUsername, user.id);
+      if (conflict) {
+        res.status(409).json({ error: `That ${conflict} is already in use.` });
+        return;
+      }
+    }
+
+    const updated = db.upsertUser(
+      {
+        ...user,
+        displayName:
+          body.displayName !== undefined ? String(body.displayName).trim() || user.displayName : user.displayName,
+        username: nextUsername,
+        email: nextEmail,
+        avatarUrl: body.avatarUrl !== undefined ? body.avatarUrl : user.avatarUrl,
+        notificationsEnabled:
+          body.notificationsEnabled !== undefined ? Boolean(body.notificationsEnabled) : user.notificationsEnabled,
+        isPremium: body.isPremium !== undefined ? Boolean(body.isPremium) : user.isPremium,
+      },
+      user.provider || 'guest'
+    );
     res.json({ user: updated });
   });
 

@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { AuthModal } from '../../src/components/AuthModal';
 import { useAppStore } from '../../src/store/useAppStore';
 import { theme } from '../../src/theme';
 
@@ -63,6 +64,8 @@ export default function ProfileScreen() {
   const [editModal, setEditModal] = useState<'name' | 'username' | 'avatar' | null>(null);
   const [fieldValue, setFieldValue] = useState('');
   const [infoModal, setInfoModal] = useState<{ title: string; body: string } | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authInitialTab, setAuthInitialTab] = useState<'register' | 'login'>('register');
 
   const openEditor = (kind: 'name' | 'username' | 'avatar') => {
     if (kind === 'name') setFieldValue(user?.displayName || '');
@@ -101,7 +104,14 @@ export default function ProfileScreen() {
             <Text style={styles.avatarText}>{initials}</Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.displayName}>{user?.displayName || 'AYUSH KUMAR'}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={styles.displayName}>{user?.displayName || 'AYUSH KUMAR'}</Text>
+              {user?.provider === 'local' && (
+                <View style={styles.verifiedPill}>
+                  <Text style={styles.verifiedPillText}>ACCOUNT</Text>
+                </View>
+              )}
+            </View>
             <Text style={styles.handle}>@{user?.username || 'ayush_kumar'}</Text>
             <Text style={styles.email}>{user?.email || 'Guest account (no email linked)'}</Text>
           </View>
@@ -110,6 +120,44 @@ export default function ProfileScreen() {
               <Text style={styles.proPillText}>PRO</Text>
             </View>
           )}
+        </View>
+
+        {/* Account Creation / Sign In Card */}
+        <View style={styles.authCard}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.authCardTitle}>
+              {user?.provider === 'local' ? 'Account Signed In' : 'Save Your Account'}
+            </Text>
+            <Text style={styles.authCardSub}>
+              {user?.provider === 'local'
+                ? `Signed in as ${user.email}`
+                : 'Create an account with password or sign in to keep your profile across devices.'}
+            </Text>
+          </View>
+          <View style={styles.authBtnRow}>
+            {user?.provider !== 'local' && (
+              <Pressable
+                onPress={() => {
+                  setAuthInitialTab('register');
+                  setAuthModalOpen(true);
+                }}
+                style={styles.authPrimaryBtn}
+              >
+                <Text style={styles.authPrimaryBtnText}>Create Account</Text>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={() => {
+                setAuthInitialTab('login');
+                setAuthModalOpen(true);
+              }}
+              style={styles.authSecondaryBtn}
+            >
+              <Text style={styles.authSecondaryBtnText}>
+                {user?.provider === 'local' ? 'Switch Account' : 'Sign In'}
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
         {/* Upgrade to Syncflix Premium Card (§3.4) */}
@@ -248,6 +296,12 @@ export default function ProfileScreen() {
           </View>
         </View>
       </Modal>
+
+      <AuthModal
+        visible={authModalOpen}
+        initialTab={authInitialTab}
+        onClose={() => setAuthModalOpen(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -286,6 +340,41 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   proPillText: { color: '#000', fontWeight: '900', fontSize: 11 },
+  verifiedPill: {
+    backgroundColor: 'rgba(34, 197, 94, 0.16)',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  verifiedPillText: { color: '#4ADE80', fontWeight: '800', fontSize: 10 },
+  authCard: {
+    backgroundColor: theme.colors.card,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    padding: 16,
+    marginBottom: 16,
+    gap: 12,
+  },
+  authCardTitle: { color: '#FFF', fontSize: 16, fontWeight: '800' },
+  authCardSub: { color: theme.colors.textSecondary, fontSize: 12, marginTop: 3 },
+  authBtnRow: { flexDirection: 'row', gap: 10 },
+  authPrimaryBtn: {
+    flex: 1,
+    backgroundColor: theme.colors.accent,
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  authPrimaryBtnText: { color: '#FFF', fontWeight: '800', fontSize: 13 },
+  authSecondaryBtn: {
+    flex: 1,
+    backgroundColor: '#22222F',
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  authSecondaryBtnText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
   premiumCard: {
     backgroundColor: '#1B1117',
     borderRadius: 20,

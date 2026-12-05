@@ -58,6 +58,7 @@ export interface UserProfile {
   avatarUrl?: string | null;
   isPremium: boolean;
   notificationsEnabled: boolean;
+  provider?: 'guest' | 'local';
 }
 
 export interface RoomMember {

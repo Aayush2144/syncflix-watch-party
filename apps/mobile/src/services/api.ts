@@ -32,6 +32,40 @@ export async function authGuest(payload?: Partial<UserProfile>): Promise<{ token
   });
 }
 
+export async function registerAccount(
+  payload: {
+    displayName: string;
+    username: string;
+    email: string;
+    password: string;
+    guestUserId?: string;
+  },
+  token?: string | null
+): Promise<{ token: string; user: UserProfile }> {
+  return requestJson(
+    '/api/auth/register',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export async function loginAccount(payload: {
+  identifier: string;
+  password: string;
+}): Promise<{ token: string; user: UserProfile }> {
+  return requestJson('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMe(token: string): Promise<{ user: UserProfile }> {
+  return requestJson('/api/auth/me', { method: 'GET' }, token);
+}
+
 export async function updateProfile(
   token: string,
   patch: Partial<UserProfile>

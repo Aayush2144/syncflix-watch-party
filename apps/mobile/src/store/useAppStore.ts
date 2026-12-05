@@ -26,6 +26,13 @@ interface AppState {
   authError: string | null;
 
   bootstrap: () => Promise<void>;
+  registerAccount: (payload: {
+    displayName: string;
+    username: string;
+    email: string;
+    password: string;
+  }) => Promise<void>;
+  loginAccount: (payload: { identifier: string; password: string }) => Promise<void>;
   refreshPublicRooms: () => Promise<void>;
   updateUserProfile: (patch: Partial<UserProfile>) => Promise<void>;
   setReducedMotion: (val: boolean) => Promise<void>;
@@ -67,13 +74,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (saved.localGroups) set({ localGroups: saved.localGroups });
       if (saved.reducedMotion !== undefined) set({ reducedMotion: saved.reducedMotion });
 
+      if (saved.token) {
+        try {
+          const me = await api.fetchMe(saved.token);
+          await saveSession({ userId: me.user.id, token: saved.token, user: me.user });
+          set({ token: saved.token, user: me.user, ready: true, authError: null });
+          return;
+        } catch {
+          // Saved token expired or invalid — fall through to guest auth
+        }
+      }
+
       const auth = await api.authGuest(
-        saved.user ?? (saved.userId ? { id: saved.userId } : undefined)
+        saved.user && saved.user.provider !== 'local'
+          ? saved.user
+          : saved.userId && saved.user?.provider !== 'local'
+          ? { id: saved.userId }
+          : undefined
       );
       await saveSession({ userId: auth.user.id, token: auth.token, user: auth.user });
       set({ token: auth.token, user: auth.user, ready: true, authError: null });
     } catch (err) {
-      // Fallback offline guest so UI remains browsable even if server isn't started yet
       const fallbackUser: UserProfile = {
         id: 'offline-guest',
         displayName: 'AYUSH KUMAR',
@@ -82,6 +103,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         avatarUrl: null,
         isPremium: false,
         notificationsEnabled: true,
+        provider: 'guest',
       };
       set({
         user: fallbackUser,
@@ -89,6 +111,25 @@ export const useAppStore = create<AppState>((set, get) => ({
         authError: (err as Error).message,
       });
     }
+  },
+
+  registerAccount: async (payload) => {
+    const { token, user } = get();
+    const res = await api.registerAccount(
+      {
+        ...payload,
+        guestUserId: user?.provider !== 'local' ? user?.id : undefined,
+      },
+      token
+    );
+    await saveSession({ userId: res.user.id, token: res.token, user: res.user });
+    set({ token: res.token, user: res.user, authError: null });
+  },
+
+  loginAccount: async (payload) => {
+    const res = await api.loginAccount(payload);
+    await saveSession({ userId: res.user.id, token: res.token, user: res.user });
+    set({ token: res.token, user: res.user, authError: null });
   },
 
   refreshPublicRooms: async () => {
