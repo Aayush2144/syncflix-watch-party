@@ -1,0 +1,17 @@
+{
+  "name": "syncflix-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:server": "npm --workspace=@syncflix/server run dev",
+    "dev:web": "npm --workspace=@syncflix/mobile run web",
+    "build:shared": "npm --workspace=@syncflix/shared run build",
+    "build:server": "npm --workspace=@syncflix/server run build",
+    "build:web": "npm --workspace=@syncflix/mobile run build:web",
+    "test": "npm --workspace=@syncflix/shared test && npm --workspace=@syncflix/server test"
+  }
+}

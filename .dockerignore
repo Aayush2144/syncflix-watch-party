@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+.git
+*.db
+*.db-shm
+*.db-wal
+uploads
+apps/mobile/.expo
+apps/mobile/dist
+apps/server/dist
+packages/shared/dist

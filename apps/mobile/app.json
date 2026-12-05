@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Syncflix",
+    "slug": "syncflix",
+    "version": "1.0.0",
+    "scheme": "syncflix",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0B0B0F",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.syncflix.watchparty"
+    },
+    "android": {
+      "package": "com.syncflix.watchparty",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B0B0F"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": ""
+    },
+    "plugins": [
+      "expo-router",
+      "expo-video"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: syncflix-watch-party
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SYNCFLIX_TOKEN_SECRET
+        generateValue: true
+      - key: SYNCFLIX_DB_PATH
+        value: /tmp/syncflix.db
+      - key: SYNCFLIX_UPLOAD_DIR
+        value: /tmp/uploads
